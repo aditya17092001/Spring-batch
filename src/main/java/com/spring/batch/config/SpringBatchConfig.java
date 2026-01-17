@@ -3,10 +3,13 @@ package com.spring.batch.config;
 import com.spring.batch.component.EmployeeProcessor;
 import com.spring.batch.component.EmployeeWriter;
 import com.spring.batch.entity.Employee;
+import com.spring.batch.partition.CustomParitition;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.Step;
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
 import org.springframework.batch.core.job.builder.JobBuilder;
+import org.springframework.batch.core.partition.PartitionHandler;
+import org.springframework.batch.core.partition.support.TaskExecutorPartitionHandler;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.repository.support.JobRepositoryFactoryBean;
 import org.springframework.batch.core.step.builder.StepBuilder;
@@ -20,15 +23,16 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
-import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.DataSourceInitializer;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
+import java.util.concurrent.ThreadPoolExecutor;
 
 @Configuration
 @EnableBatchProcessing
@@ -78,8 +82,30 @@ public class SpringBatchConfig {
     }
 
     @Bean
-    public Step step1(JobRepository jobRepository, PlatformTransactionManager transactionManager) {
-        return new StepBuilder("step1", jobRepository).<Employee, Employee> chunk(10, transactionManager)
+    public CustomParitition partitioner() {
+        return new CustomParitition();
+    }
+
+    @Bean
+    public PartitionHandler partitionHandler(JobRepository jobRepository, PlatformTransactionManager transactionManager) {
+        TaskExecutorPartitionHandler partitionHandler = new TaskExecutorPartitionHandler();
+        partitionHandler.setGridSize(2);
+        partitionHandler.setTaskExecutor(taskExecutor());
+        partitionHandler.setStep(slaveStep1(jobRepository, transactionManager));
+
+        return partitionHandler;
+    }
+
+    @Bean
+    public Step masterstep(JobRepository jobRepository, PlatformTransactionManager transactionManager) {
+        return new StepBuilder("masterStep", jobRepository)
+                .partitioner(slaveStep1(jobRepository, transactionManager).getName(), partitioner())
+                .partitionHandler(partitionHandler(jobRepository, transactionManager))
+                .build();
+    }
+
+    public Step slaveStep1(JobRepository jobRepository, PlatformTransactionManager transactionManager) {
+        return new StepBuilder("slaveStep", jobRepository).<Employee, Employee> chunk(10, transactionManager)
                 .reader(reader())
                 .processor(processor())
                 .writer(writer())
@@ -91,7 +117,7 @@ public class SpringBatchConfig {
     public Job job(JobRepository jobRepository, PlatformTransactionManager transactionManager) {
         return new JobBuilder("importEmployeeFromCSVToDb", jobRepository)
                 .preventRestart() // set flag to prevent restart of the execution of this job
-                .start(step1(jobRepository, transactionManager)) // calling 1st step
+                .start(masterstep(jobRepository, transactionManager)) // calling 1st step
 //                .next(nextStep) // to call next steps
                 .build();
     }
@@ -138,8 +164,11 @@ public class SpringBatchConfig {
 
     @Bean
     public TaskExecutor taskExecutor() {
-        SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor();
-        executor.setConcurrencyLimit(10);
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setMaxPoolSize(5);
+        executor.setCorePoolSize(5);
+        executor.setQueueCapacity(5);
+
         return executor;
     }
 }
