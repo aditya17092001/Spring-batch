@@ -2,6 +2,7 @@ package com.spring.batch.config;
 
 import com.spring.batch.component.EmployeeProcessor;
 import com.spring.batch.component.EmployeeWriter;
+import com.spring.batch.component.policy.CustomSkipPolicy;
 import com.spring.batch.entity.Employee;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.Step;
@@ -10,11 +11,13 @@ import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.repository.support.JobRepositoryFactoryBean;
 import org.springframework.batch.core.step.builder.StepBuilder;
+import org.springframework.batch.core.step.skip.SkipPolicy;
 import org.springframework.batch.item.file.FlatFileItemReader;
 import org.springframework.batch.item.file.LineMapper;
 import org.springframework.batch.item.file.mapping.BeanWrapperFieldSetMapper;
 import org.springframework.batch.item.file.mapping.DefaultLineMapper;
 import org.springframework.batch.item.file.transform.DelimitedLineTokenizer;
+import org.springframework.batch.item.file.transform.FlatFileFormatException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,6 +26,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.DataSourceInitializer;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
@@ -80,6 +84,11 @@ public class SpringBatchConfig {
                 .reader(reader())
                 .processor(processor())
                 .writer(writer())
+                .faultTolerant()
+                .skip(Exception.class) // skip an exception
+                .skipLimit(1) // skip the limit
+//                .noSkip(FlatFileFormatException.class) // Used for skip policy
+                .skipPolicy(customSkipPolicy())
                 .build();
     }
 
@@ -119,16 +128,21 @@ public class SpringBatchConfig {
     }
 
     @Bean(name = "transactionManager")
-    public PlatformTransactionManager getTransactionManager(DataSource dataSource) {
-        return new org.springframework.jdbc.support.JdbcTransactionManager(dataSource);
+    public PlatformTransactionManager getTransactionManager() {
+        return new JpaTransactionManager();
     }
 
     @Bean(name = "jobRepository")
-    public JobRepository getJobRepository(DataSource dataSource, PlatformTransactionManager transactionManager) throws Exception {
+    public JobRepository getJobRepository() throws Exception {
         JobRepositoryFactoryBean factory = new JobRepositoryFactoryBean();
-        factory.setDataSource(dataSource);
-        factory.setTransactionManager(transactionManager);
+        factory.setDataSource(dataSource());
+        factory.setTransactionManager(getTransactionManager());
         factory.afterPropertiesSet();
         return factory.getObject();
+    }
+
+    @Bean
+    public SkipPolicy customSkipPolicy() {
+        return new CustomSkipPolicy();
     }
 }
